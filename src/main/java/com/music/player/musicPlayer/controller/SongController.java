@@ -3,6 +3,7 @@ package com.music.player.musicPlayer.controller;
 import com.music.player.musicPlayer.dto.SongRequest;
 import com.music.player.musicPlayer.dto.SongResponse;
 import com.music.player.musicPlayer.service.SongService;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -13,6 +14,7 @@ import java.util.List;
 @RestController
 @RequestMapping("/api/songs")
 @RequiredArgsConstructor
+@SecurityRequirement(name = "bearerAuth")
 public class SongController {
 
     private final SongService songService;

@@ -25,6 +25,8 @@ public class SongService {
     PlaylistSongRepository playlistSongRepository;
     @Autowired
     PlaylistRepository playlistRepository;
+    @Autowired
+    CurrentUserService currentUserService;
 
     public SongResponse addSong(SongRequest song){
         Song newSong = new Song();
@@ -94,7 +96,8 @@ public class SongService {
     // fetch all song in a playlist
     public List<SongResponse> fetchAllSongsInPlaylist(String name) {
 
-        Playlist playlist = playlistRepository.findByName(name);
+        Playlist playlist = playlistRepository.findByNameAndUser(
+                name, currentUserService.getCurrentUser());
 
         if (playlist == null) {
             throw new RuntimeException("Playlist not found");

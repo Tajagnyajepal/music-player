@@ -5,12 +5,14 @@ import com.music.player.musicPlayer.dto.PlaybackResponse;
 import com.music.player.musicPlayer.enums.RepeatMode;
 import com.music.player.musicPlayer.service.PlaybackService;
 
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/api/playback")
+@SecurityRequirement(name = "bearerAuth")
 public class PlaybackController {
 
     @Autowired

@@ -1,3 +1,4 @@
+
 package com.music.player.musicPlayer.service;
 
 import com.music.player.musicPlayer.dto.PlaybackRequest;
@@ -5,12 +6,11 @@ import com.music.player.musicPlayer.dto.PlaybackResponse;
 import com.music.player.musicPlayer.entity.PlaybackState;
 import com.music.player.musicPlayer.entity.QueueItem;
 import com.music.player.musicPlayer.entity.Song;
-import com.music.player.musicPlayer.entity.User;
 import com.music.player.musicPlayer.enums.PlaybackStatus;
 import com.music.player.musicPlayer.enums.RepeatMode;
-import com.music.player.musicPlayer.repository.PlaybackStateRepository;
-import com.music.player.musicPlayer.repository.QueueItemRepository;
-import com.music.player.musicPlayer.repository.UserRepository;
+import com.music.player.musicPlayer.model.PlaybackStateRedis;
+import com.music.player.musicPlayer.repository.SongRepository;
+
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -18,6 +18,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Random;
+import java.util.Set;
 
 import static com.music.player.musicPlayer.enums.PlaybackStatus.*;
 
@@ -25,277 +26,354 @@ import static com.music.player.musicPlayer.enums.PlaybackStatus.*;
 public class PlaybackService {
 
     @Autowired
-    PlaybackStateRepository playbackStateRepository;
+    QueueRedisService queueRedisService;
 
     @Autowired
-    QueueItemRepository queueItemRepository;
+    PlaybackRedisService playbackRedisService;
 
     @Autowired
-    UserRepository userRepository;
+    SongRepository songRepository;
 
-    @Autowired
-    CurrentUserService currentUserService;
+    // Get current user's playback state from Redis
+    private PlaybackStateRedis getState() {
 
-    private PlaybackState getState() {
-        User user = currentUserService.getCurrentUser();
-        return playbackStateRepository.findByUser(user)
-                .orElseGet(() -> createState(user));
-    }
+        PlaybackStateRedis state =
+                playbackRedisService.getPlaybackState();
 
-    private List<QueueItem> getQueue() {
-        return queueItemRepository.findAllByUserOrderByPositionAsc(
-                currentUserService.getCurrentUser());
-    }
+        if (state == null) {
+            state = new PlaybackStateRedis();
 
-    private PlaybackState createState(User user) {
-        PlaybackState state = new PlaybackState();
-        state.setUser(user);
-        state.setStatus(PlaybackStatus.STOPPED);
-        state.setPositionMs(0L);
-        state.setRepeatMode(RepeatMode.OFF);
-        state.setShuffle(false);
-        state.setCurrentQueueIndex(0);
-        return playbackStateRepository.save(state);
-    }
+            state.setStatus(STOPPED.name());
+            state.setPositionMs(0L);
+            state.setRepeatMode(RepeatMode.OFF.name());
+            state.setShuffle(false);
+            state.setCurrentQueueIndex(0);
+            state.setDuration(0L);
 
-    @Transactional
-    public PlaybackResponse play(Long queueItemId) {
-        List<QueueItem> queue = getQueue();
-
-        int index = -1;
-
-        for (int i = 0; i < queue.size(); i++) {
-            if (queue.get(i).getId().equals(queueItemId)) {
-                index = i;
-                break;
-            }
+            playbackRedisService.savePlaybackState(state);
         }
+
+        return state;
+    }
+
+    // Get current user's queue from Redis
+    private List<String> getQueue() {
+        return queueRedisService.getQueue();
+    }
+
+    // Fetch song details from MySQL
+    private Song getSong(Long songId) {
+
+        return songRepository.findById(songId)
+                .orElseThrow(() ->
+                        new RuntimeException("Song not found"));
+    }
+
+    // Convert Redis playback state to response
+    private PlaybackResponse mapToResponse(
+            PlaybackStateRedis state) {
+
+        Song song = null;
+
+        if (state.getCurrentSongId() != null) {
+            song = getSong(state.getCurrentSongId());
+        }
+
+        PlaybackResponse.PlaybackResponseBuilder response =
+                PlaybackResponse.builder()
+                        .positionMs(state.getPositionMs())
+                        .status(PlaybackStatus.valueOf(state.getStatus()))
+                        .repeatMode(RepeatMode.valueOf(state.getRepeatMode()))
+                        .shuffle(state.isShuffle())
+                        .currentQueueIndex(state.getCurrentQueueIndex());
+
+        if (song != null) {
+            response.songName(song.getName())
+                    .artistName(song.getArtist() != null
+                            ? song.getArtist().getName() : null)
+                    .albumName(song.getAlbum() != null
+                            ? song.getAlbum().getName() : null)
+                    .duration(song.getDuration());
+        }
+
+        return response.build();
+    }
+
+    // Play a particular song from the queue
+    public PlaybackResponse play(Long songId) {
+
+        List<String> queue = getQueue();
+
+        int index = queue.indexOf(songId.toString());
 
         if (index == -1) {
             throw new RuntimeException("Song not found in queue");
         }
 
-        PlaybackState state = getState();
+        Song song = getSong(songId);
 
-        state.setCurrentSong(queue.get(index).getSong());
+        PlaybackStateRedis state = getState();
+
+        state.setCurrentSongId(song.getId());
         state.setCurrentQueueIndex(index);
         state.setPositionMs(0L);
-        state.setStatus(PLAYING);
+        state.setStatus(PLAYING.name());
+        state.setDuration(song.getDuration());
 
-        return mapToResponse(playbackStateRepository.save(state));
-    }
+        playbackRedisService.savePlaybackState(state);
 
-    // Convert entity to response
-    private PlaybackResponse mapToResponse(PlaybackState state) {
-
-        if (state.getCurrentSong() == null) {
-            return PlaybackResponse.builder()
-                    .status(state.getStatus())
-                    .positionMs(state.getPositionMs())
-                    .repeatMode(state.getRepeatMode())
-                    .shuffle(state.isShuffle())
-                    .currentQueueIndex(state.getCurrentQueueIndex())
-                    .build();
-        }
-
-        var song = state.getCurrentSong();
-
-        return PlaybackResponse.builder()
-                .songName(song.getName())
-                .artistName(song.getArtist() != null
-                        ? song.getArtist().getName() : null)
-                .albumName(song.getAlbum() != null
-                        ? song.getAlbum().getName() : null)
-                .duration(song.getDuration())
-                .positionMs(state.getPositionMs())
-                .status(state.getStatus())
-                .repeatMode(state.getRepeatMode())
-                .shuffle(state.isShuffle())
-                .currentQueueIndex(state.getCurrentQueueIndex())
-                .build();
+        return mapToResponse(state);
     }
 
     // Play first song in queue
-    @Transactional
     public PlaybackResponse play() {
 
-        List<QueueItem> queue = getQueue();
+        List<String> queue = getQueue();
 
         if (queue.isEmpty()) {
             throw new RuntimeException("Queue is empty");
         }
 
-        return play(queue.get(0).getId());
+        return play(Long.valueOf(queue.get(0)));
     }
 
     // Pause
     public PlaybackResponse pause() {
 
-        PlaybackState state = getState();
+        PlaybackStateRedis state = getState();
 
-        if (state.getStatus() != PLAYING) {
-            throw new RuntimeException("No song is currently playing");
+        if (!PLAYING.name().equals(state.getStatus())) {
+            throw new RuntimeException(
+                    "No song is currently playing");
         }
 
-        state.setStatus(PlaybackStatus.PAUSED);
+        state.setStatus(PAUSED.name());
 
-        return mapToResponse(playbackStateRepository.save(state));
+        playbackRedisService.savePlaybackState(state);
+
+        return mapToResponse(state);
     }
 
     // Resume
     public PlaybackResponse resume() {
 
-        PlaybackState state = getState();
+        PlaybackStateRedis state = getState();
 
-        if (state.getCurrentSong() == null) {
+        if (state.getCurrentSongId() == null) {
             throw new RuntimeException("No song selected");
         }
 
-        if (state.getStatus() != PlaybackStatus.PAUSED) {
+        if (!PAUSED.name().equals(state.getStatus())) {
             throw new RuntimeException("Playback is not paused");
         }
 
-        state.setStatus(PLAYING);
+        state.setStatus(PLAYING.name());
 
-        return mapToResponse(playbackStateRepository.save(state));
+        playbackRedisService.savePlaybackState(state);
+
+        return mapToResponse(state);
     }
 
     // Stop
     public PlaybackResponse stop() {
 
-        PlaybackState state = getState();
+        PlaybackStateRedis state = getState();
 
-        state.setStatus(PlaybackStatus.STOPPED);
+        state.setStatus(STOPPED.name());
         state.setPositionMs(0L);
 
-        return mapToResponse(playbackStateRepository.save(state));
+        playbackRedisService.savePlaybackState(state);
+
+        return mapToResponse(state);
     }
+
     // Next song
-    @Transactional
     public PlaybackResponse next() {
-        PlaybackState state = getState();
-        List<QueueItem> queue = getQueue();
+
+        PlaybackStateRedis state = getState();
+
+        List<String> queue = getQueue();
+
         if (queue.isEmpty()) {
             throw new RuntimeException("Queue is empty");
         }
+
         return advanceToNext(state, queue);
     }
 
-    private PlaybackResponse advanceToNext(PlaybackState state, List<QueueItem> queue) {
-        if (state.getCurrentSong() == null) {
-            state.setCurrentSong(queue.get(0).getSong());
-            state.setCurrentQueueIndex(0);
-            state.setPositionMs(0L);
-            state.setStatus(PLAYING);
-            return mapToResponse(playbackStateRepository.save(state));
+    // Advance to next song
+    private PlaybackResponse advanceToNext(
+            PlaybackStateRedis state,
+            List<String> queue) {
+
+        if (state.getCurrentSongId() == null) {
+            return play(Long.valueOf(queue.get(0)));
         }
 
-        int currentIndex = state.getCurrentQueueIndex();
+        int currentIndex =
+                queue.indexOf(state.getCurrentSongId().toString());
 
-        if (state.getRepeatMode() == RepeatMode.ONE) {
+        if (currentIndex == -1) {
+            currentIndex = 0;
+        }
+
+        RepeatMode repeatMode =
+                RepeatMode.valueOf(state.getRepeatMode());
+
+        // Repeat current song
+        if (repeatMode == RepeatMode.ONE) {
+
             state.setPositionMs(0L);
-            state.setStatus(PLAYING);
-            return mapToResponse(playbackStateRepository.save(state));
+            state.setStatus(PLAYING.name());
+
+            playbackRedisService.savePlaybackState(state);
+
+            return mapToResponse(state);
         }
 
         int nextIndex;
 
+        // Shuffle
         if (state.isShuffle() && queue.size() > 1) {
+
             do {
                 nextIndex = new Random().nextInt(queue.size());
             } while (nextIndex == currentIndex);
+
         } else {
             nextIndex = currentIndex + 1;
         }
 
+        // End of queue
         if (nextIndex >= queue.size()) {
 
-            if (state.getRepeatMode() == RepeatMode.ALL) {
+            if (repeatMode == RepeatMode.ALL) {
                 nextIndex = 0;
             } else {
-                state.setStatus(PlaybackStatus.STOPPED);
+
+                state.setStatus(STOPPED.name());
                 state.setPositionMs(0L);
-                return mapToResponse(playbackStateRepository.save(state));
+
+                playbackRedisService.savePlaybackState(state);
+
+                return mapToResponse(state);
             }
         }
 
-        state.setCurrentSong(queue.get(nextIndex).getSong());
+        Long nextSongId = Long.valueOf(queue.get(nextIndex));
+
+        Song song = getSong(nextSongId);
+
+        state.setCurrentSongId(nextSongId);
         state.setCurrentQueueIndex(nextIndex);
         state.setPositionMs(0L);
-        state.setStatus(PLAYING);
+        state.setStatus(PLAYING.name());
+        state.setDuration(song.getDuration());
 
-        return mapToResponse(playbackStateRepository.save(state));
+        playbackRedisService.savePlaybackState(state);
+
+        return mapToResponse(state);
     }
 
-    @Transactional
+    // Previous song
     public PlaybackResponse previous() {
 
-        PlaybackState state = getState();
-        List<QueueItem> queue = getQueue();
+        PlaybackStateRedis state = getState();
+
+        List<String> queue = getQueue();
 
         if (queue.isEmpty()) {
             throw new RuntimeException("Queue is empty");
         }
 
-        Integer currentIndex = state.getCurrentQueueIndex();
+        int currentIndex =
+                queue.indexOf(state.getCurrentSongId() == null
+                        ? null
+                        : state.getCurrentSongId().toString());
 
-        if (currentIndex == null || currentIndex <= 0) {
+        if (currentIndex <= 0) {
 
-            if (state.getRepeatMode() == RepeatMode.ALL) {
+            if (RepeatMode.valueOf(state.getRepeatMode())
+                    == RepeatMode.ALL) {
+
                 currentIndex = queue.size() - 1;
+
             } else {
+
                 state.setPositionMs(0L);
-                return mapToResponse(
-                        playbackStateRepository.save(state));
+
+                playbackRedisService.savePlaybackState(state);
+
+                return mapToResponse(state);
             }
 
         } else {
             currentIndex--;
         }
 
-        state.setCurrentSong(queue.get(currentIndex).getSong());
+        Long previousSongId =
+                Long.valueOf(queue.get(currentIndex));
+
+        Song song = getSong(previousSongId);
+
+        state.setCurrentSongId(previousSongId);
         state.setCurrentQueueIndex(currentIndex);
         state.setPositionMs(0L);
-        state.setStatus(PLAYING);
+        state.setStatus(PLAYING.name());
+        song.setDuration(song.getDuration());
 
-        return mapToResponse(playbackStateRepository.save(state));
+        playbackRedisService.savePlaybackState(state);
+
+        return mapToResponse(state);
     }
 
     // Seek to a particular position
     public PlaybackResponse seek(Long positionMs) {
 
-        PlaybackState state = getState();
+        PlaybackStateRedis state = getState();
 
-        if (state.getCurrentSong() == null) {
+        if (state.getCurrentSongId() == null) {
             throw new RuntimeException("No song selected");
         }
 
-        if (positionMs < 0 ||
-                positionMs > state.getCurrentSong().getDuration()) {
-            throw new RuntimeException("Invalid playback position");
+        Song song = getSong(state.getCurrentSongId());
+
+        if (positionMs == null || positionMs < 0 ||
+                positionMs > song.getDuration()) {
+
+            throw new RuntimeException(
+                    "Invalid playback position");
         }
 
         state.setPositionMs(positionMs);
 
-        return mapToResponse(playbackStateRepository.save(state));
+        playbackRedisService.savePlaybackState(state);
+
+        return mapToResponse(state);
     }
 
     // Enable/disable shuffle
     public PlaybackResponse setShuffle(boolean shuffle) {
 
-        PlaybackState state = getState();
+        PlaybackStateRedis state = getState();
+
         state.setShuffle(shuffle);
 
-        return mapToResponse(playbackStateRepository.save(state));
+        playbackRedisService.savePlaybackState(state);
+
+        return mapToResponse(state);
     }
 
     // Set repeat mode
     public PlaybackResponse setRepeatMode(RepeatMode repeatMode) {
 
-        PlaybackState state = getState();
-        state.setRepeatMode(repeatMode);
+        PlaybackStateRedis state = getState();
 
-        return mapToResponse(playbackStateRepository.save(state));
+        state.setRepeatMode(repeatMode.name());
+
+        playbackRedisService.savePlaybackState(state);
+
+        return mapToResponse(state);
     }
 
     // Get current playback state
@@ -304,66 +382,88 @@ public class PlaybackService {
         return mapToResponse(getState());
     }
 
-    public PlaybackResponse updatePlaybackState(PlaybackRequest request) {
+    // Update playback state
+    public PlaybackResponse updatePlaybackState(
+            PlaybackRequest request) {
 
-        PlaybackState state = getState();
+        PlaybackStateRedis state = getState();
 
         if (request.getStatus() == null) {
-            throw new RuntimeException("Playback status is required");
+            throw new RuntimeException(
+                    "Playback status is required");
         }
 
         switch (request.getStatus()) {
 
             case PLAYING:
-                if (state.getCurrentSong() == null) {
+
+                if (state.getCurrentSongId() == null) {
                     throw new RuntimeException("No song selected");
                 }
-                state.setStatus(PLAYING);
+
+                state.setStatus(PLAYING.name());
                 break;
 
             case PAUSED:
-                if (state.getStatus() != PLAYING) {
+
+                if (!PLAYING.name().equals(state.getStatus())) {
                     throw new RuntimeException("Song is not playing");
                 }
-                state.setStatus(PlaybackStatus.PAUSED);
+
+                state.setStatus(PAUSED.name());
                 break;
 
             case STOPPED:
-                state.setStatus(PlaybackStatus.STOPPED);
+
+                state.setStatus(STOPPED.name());
                 state.setPositionMs(0L);
                 break;
         }
 
-        return mapToResponse(playbackStateRepository.save(state));
+        playbackRedisService.savePlaybackState(state);
+
+        return mapToResponse(state);
     }
 
     @Scheduled(fixedRate = 1000)
-    @Transactional
     public void updatePlaybackProgress() {
-        for (PlaybackState state : playbackStateRepository.findAll()) {
-            if (state.getStatus() != PlaybackStatus.PLAYING) {
-                continue;
-            }
-            Song currentSong = state.getCurrentSong();
-            if (currentSong == null || currentSong.getDuration() == null) {
-                continue;
-            }
-            Long currentPosition = state.getPositionMs();
-            if (currentPosition + 1000 >= currentSong.getDuration()) {
-                List<QueueItem> queue = queueItemRepository
-                        .findAllByUserOrderByPositionAsc(state.getUser());
-                if (queue.isEmpty()) {
-                    state.setStatus(PlaybackStatus.STOPPED);
-                    state.setPositionMs(0L);
-                    playbackStateRepository.save(state);
-                } else {
-                    advanceToNext(state, queue);
-                }
+
+        PlaybackStateRedis state =
+                playbackRedisService.getPlaybackState();
+
+        if (state == null ||
+                !PLAYING.name().equals(state.getStatus())) {
+            return;
+        }
+
+        Long duration = state.getDuration();
+        Long currentPosition = state.getPositionMs();
+
+        if (duration == null || duration == 0L) {
+            return;
+        }
+
+        if (currentPosition + 1000 >= duration) {
+
+            List<String> queue = queueRedisService.getQueue();
+
+            if (queue == null || queue.isEmpty()) {
+
+                state.setStatus(STOPPED.name());
+                state.setPositionMs(0L);
+
+                playbackRedisService.savePlaybackState(state);
+
             } else {
-                state.setPositionMs(currentPosition + 1000);
-                playbackStateRepository.save(state);
+
+                advanceToNext(state, queue);
             }
+
+        } else {
+
+            state.setPositionMs(currentPosition + 1000);
+
+            playbackRedisService.savePlaybackState(state);
         }
     }
-
 }

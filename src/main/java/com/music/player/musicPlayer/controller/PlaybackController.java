@@ -24,11 +24,11 @@ public class PlaybackController {
         return ResponseEntity.ok(playbackService.play());
     }
 
-    // Play a specific queue item
-    @PostMapping("/play/{queueItemId}")
+    // Play a specific song
+    @PostMapping("/play/{songId}")
     public ResponseEntity<PlaybackResponse> play(
-            @PathVariable Long queueItemId) {
-        return ResponseEntity.ok(playbackService.play(queueItemId));
+            @PathVariable Long songId) {
+        return ResponseEntity.ok(playbackService.play(songId));
     }
 
     // Pause

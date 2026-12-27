@@ -3,8 +3,6 @@ package com.music.player.musicPlayer.service;
 
 import com.music.player.musicPlayer.dto.PlaybackRequest;
 import com.music.player.musicPlayer.dto.PlaybackResponse;
-import com.music.player.musicPlayer.entity.PlaybackState;
-import com.music.player.musicPlayer.entity.QueueItem;
 import com.music.player.musicPlayer.entity.Song;
 import com.music.player.musicPlayer.enums.PlaybackStatus;
 import com.music.player.musicPlayer.enums.RepeatMode;
@@ -14,11 +12,9 @@ import com.music.player.musicPlayer.repository.SongRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Random;
-import java.util.Set;
 
 import static com.music.player.musicPlayer.enums.PlaybackStatus.*;
 
@@ -56,6 +52,14 @@ public class PlaybackService {
         return state;
     }
 
+    private void saveState(PlaybackStateRedis state, Long userId) {
+        if (userId == null) {
+            playbackRedisService.savePlaybackState(state);
+        } else {
+            playbackRedisService.savePlaybackState(userId, state);
+        }
+    }
+
     // Get current user's queue from Redis
     private List<String> getQueue() {
         return queueRedisService.getQueue();
@@ -63,10 +67,8 @@ public class PlaybackService {
 
     // Fetch song details from MySQL
     private Song getSong(Long songId) {
-
-        return songRepository.findById(songId)
-                .orElseThrow(() ->
-                        new RuntimeException("Song not found"));
+        return songRepository.findWithArtistAndAlbumById(songId)
+                .orElseThrow(() -> new RuntimeException("Song not found"));
     }
 
     // Convert Redis playback state to response
@@ -205,8 +207,26 @@ public class PlaybackService {
     private PlaybackResponse advanceToNext(
             PlaybackStateRedis state,
             List<String> queue) {
+        return advanceToNext(state, queue, null);
+    }
+
+    private PlaybackResponse advanceToNext(
+            PlaybackStateRedis state,
+            List<String> queue,
+            Long userId) {
 
         if (state.getCurrentSongId() == null) {
+            if (userId != null) {
+                Long firstSongId = Long.valueOf(queue.get(0));
+                Song song = getSong(firstSongId);
+                state.setCurrentSongId(firstSongId);
+                state.setCurrentQueueIndex(0);
+                state.setPositionMs(0L);
+                state.setStatus(PLAYING.name());
+                state.setDuration(song.getDuration());
+                saveState(state, userId);
+                return mapToResponse(state);
+            }
             return play(Long.valueOf(queue.get(0)));
         }
 
@@ -226,7 +246,7 @@ public class PlaybackService {
             state.setPositionMs(0L);
             state.setStatus(PLAYING.name());
 
-            playbackRedisService.savePlaybackState(state);
+            saveState(state, userId);
 
             return mapToResponse(state);
         }
@@ -254,7 +274,7 @@ public class PlaybackService {
                 state.setStatus(STOPPED.name());
                 state.setPositionMs(0L);
 
-                playbackRedisService.savePlaybackState(state);
+                saveState(state, userId);
 
                 return mapToResponse(state);
             }
@@ -270,7 +290,7 @@ public class PlaybackService {
         state.setStatus(PLAYING.name());
         state.setDuration(song.getDuration());
 
-        playbackRedisService.savePlaybackState(state);
+        saveState(state, userId);
 
         return mapToResponse(state);
     }
@@ -428,11 +448,27 @@ public class PlaybackService {
     @Scheduled(fixedRate = 1000)
     public void updatePlaybackProgress() {
 
-        PlaybackStateRedis state =
-                playbackRedisService.getPlaybackState();
+        for (String userId : playbackRedisService.getActiveUserIds()) {
+            try {
+                updatePlaybackProgress(Long.parseLong(userId));
+            } catch (NumberFormatException exception) {
+                playbackRedisService.removeActiveUserId(userId);
+            }
+        }
+    }
 
-        if (state == null ||
-                !PLAYING.name().equals(state.getStatus())) {
+    private void updatePlaybackProgress(Long userId) {
+
+        PlaybackStateRedis state =
+                playbackRedisService.getPlaybackState(userId);
+
+        if (state == null) {
+            playbackRedisService.removeActiveUser(userId);
+            return;
+        }
+
+        if (!PLAYING.name().equals(state.getStatus())) {
+            playbackRedisService.removeActiveUser(userId);
             return;
         }
 
@@ -445,25 +481,25 @@ public class PlaybackService {
 
         if (currentPosition + 1000 >= duration) {
 
-            List<String> queue = queueRedisService.getQueue();
+            List<String> queue = queueRedisService.getQueue(userId);
 
             if (queue == null || queue.isEmpty()) {
 
                 state.setStatus(STOPPED.name());
                 state.setPositionMs(0L);
 
-                playbackRedisService.savePlaybackState(state);
+                playbackRedisService.savePlaybackState(userId, state);
 
             } else {
 
-                advanceToNext(state, queue);
+                advanceToNext(state, queue, userId);
             }
 
         } else {
 
             state.setPositionMs(currentPosition + 1000);
 
-            playbackRedisService.savePlaybackState(state);
+            playbackRedisService.savePlaybackState(userId, state);
         }
     }
 }

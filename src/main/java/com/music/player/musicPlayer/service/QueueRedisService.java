@@ -1,7 +1,6 @@
 package com.music.player.musicPlayer.service;
 
 import com.music.player.musicPlayer.entity.Playlist;
-import com.music.player.musicPlayer.entity.PlaylistSong;
 import com.music.player.musicPlayer.repository.PlaylistRepository;
 import com.music.player.musicPlayer.repository.PlaylistSongRepository;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -27,6 +26,10 @@ public class QueueRedisService {
 
     private String getQueueKey() {
         Long userId = currentUserService.getCurrentUser().getId();
+        return getQueueKey(userId);
+    }
+
+    private String getQueueKey(Long userId) {
         return "music-player:user:" + userId + ":queue";
     }
 
@@ -38,6 +41,11 @@ public class QueueRedisService {
     public List<String> getQueue() {
         return redisTemplate.opsForList()
                 .range(getQueueKey(), 0, -1);
+    }
+
+    public List<String> getQueue(Long userId) {
+        return redisTemplate.opsForList()
+                .range(getQueueKey(userId), 0, -1);
     }
 
     public void removeSong(Long songId) {

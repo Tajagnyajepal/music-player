@@ -13,18 +13,23 @@ import java.util.Set;
 @Service
 public class PlaybackRedisService {
 
+    private static final String ACTIVE_USERS_KEY = "music-player:active-users";
+
     @Autowired
     private StringRedisTemplate redisTemplate;
 
     @Autowired
     private CurrentUserService currentUserService;
 
-    private String getPlaybackKey() {
-        Long userId = currentUserService.getCurrentUser().getId();
+    private String getPlaybackKey(Long userId) {
         return "music-player:user:" + userId + ":playback";
     }
 
     public void savePlaybackState(PlaybackStateRedis state) {
+        savePlaybackState(currentUserService.getCurrentUser().getId(), state);
+    }
+
+    public void savePlaybackState(Long userId, PlaybackStateRedis state) {
 
         Map<String, String> data = new HashMap<>();
 
@@ -44,13 +49,27 @@ public class PlaybackRedisService {
                 state.getCurrentQueueIndex() == null ? "" :
                         state.getCurrentQueueIndex().toString());
 
-        redisTemplate.opsForHash().putAll(getPlaybackKey(), data);
+        redisTemplate.opsForHash().putAll(getPlaybackKey(userId), data);
+        if ("PLAYING".equals(state.getStatus())) {
+            redisTemplate.opsForSet().add(ACTIVE_USERS_KEY, userId.toString());
+        } else {
+            removeActiveUser(userId);
+        }
     }
 
     public PlaybackStateRedis getPlaybackState() {
+        Long userId = currentUserService.getCurrentUser().getId();
+        PlaybackStateRedis state = getPlaybackState(userId);
+        if (state != null && "PLAYING".equals(state.getStatus())) {
+            redisTemplate.opsForSet().add(ACTIVE_USERS_KEY, userId.toString());
+        }
+        return state;
+    }
+
+    public PlaybackStateRedis getPlaybackState(Long userId) {
 
         Map<Object, Object> data =
-                redisTemplate.opsForHash().entries(getPlaybackKey());
+                redisTemplate.opsForHash().entries(getPlaybackKey(userId));
 
         if (data.isEmpty()) {
             return null;
@@ -89,13 +108,26 @@ public class PlaybackRedisService {
     }
 
     public void deletePlaybackState() {
-        redisTemplate.delete(getPlaybackKey());
+        deletePlaybackState(currentUserService.getCurrentUser().getId());
+    }
+
+    public void deletePlaybackState(Long userId) {
+        redisTemplate.delete(getPlaybackKey(userId));
+        removeActiveUser(userId);
+    }
+
+    public void removeActiveUser(Long userId) {
+        redisTemplate.opsForSet().remove(ACTIVE_USERS_KEY, userId.toString());
+    }
+
+    public void removeActiveUserId(String userId) {
+        redisTemplate.opsForSet().remove(ACTIVE_USERS_KEY, userId);
     }
 
     public Set<String> getActiveUserIds() {
 
         Set<String> users = redisTemplate.opsForSet()
-                .members("music-player:active-users");
+                .members(ACTIVE_USERS_KEY);
 
         return users == null ? Collections.emptySet() : users;
     }

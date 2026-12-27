@@ -21,4 +21,3 @@ VITE_BACKEND_URL=http://localhost:8081
 ```
 
 The UI includes login/register, songs (list/search/filter/add), queue controls, playlists, and playback state controls. The backend currently exposes playback metadata/state but no audio-stream endpoint, so this UI does not play sound.
-

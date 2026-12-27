@@ -112,4 +112,3 @@ select { cursor: pointer; }
   .playlist-select-row { flex-wrap: wrap; }
   .playlist-select-row select { flex-basis: calc(100% - 45px); }
 }
-

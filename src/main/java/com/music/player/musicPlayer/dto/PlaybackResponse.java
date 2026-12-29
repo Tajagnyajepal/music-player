@@ -18,4 +18,5 @@ public class PlaybackResponse {
     private RepeatMode repeatMode;
     private boolean shuffle;
     private Integer currentQueueIndex;
+    private String youtubeVideoId;
 }

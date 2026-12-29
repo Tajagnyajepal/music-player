@@ -10,4 +10,6 @@ public class SongRequest {
     private String name;
     private String artistName;
     private String albumName;
+    private String youtubeVideoId;
+    private Long duration;
 }

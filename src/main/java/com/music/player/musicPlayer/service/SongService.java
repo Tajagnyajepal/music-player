@@ -31,6 +31,8 @@ public class SongService {
     public SongResponse addSong(SongRequest song){
         Song newSong = new Song();
         newSong.setName(song.getName());
+        newSong.setYoutubeVideoId(song.getYoutubeVideoId());
+        newSong.setDuration(song.getDuration());
         // check if artist exist
         Artist artist = artistRepository.findByName(song.getArtistName());
         if (artist == null) {
@@ -62,6 +64,8 @@ public class SongService {
                 .artistName(song.getArtist() != null ? song.getArtist().getName() : null)
                 .albumId(song.getAlbum() != null ? song.getAlbum().getId() : null)
                 .albumTitle(song.getAlbum() != null ? song.getAlbum().getName() : null)
+                .youtubeVideoId(song.getYoutubeVideoId())
+                .duration(song.getDuration())
                 .build();
     }
 

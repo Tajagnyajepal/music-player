@@ -97,6 +97,9 @@ function App() {
   const [songForm, setSongForm] = useState({ name: '', artistName: '', albumName: '' });
   const [playlistName, setPlaylistName] = useState('');
   const [playlistSongId, setPlaylistSongId] = useState('');
+  const [youtubeConnected, setYoutubeConnected] = useState(false);
+  const [youtubeQuery, setYoutubeQuery] = useState('');
+  const [youtubeResults, setYoutubeResults] = useState([]);
 
   const api = useCallback((path, options = {}) => request(path, { ...options, token }), [token]);
 
@@ -154,6 +157,56 @@ function App() {
       setSelectedPlaylist(playlists[0]?.name || '');
     }
   }, [playlists, selectedPlaylist]);
+
+  useEffect(() => {
+    if (!token) return;
+    api('/youtube/oauth/status').then((status) => setYoutubeConnected(status.connected)).catch(() => setYoutubeConnected(false));
+  }, [token, api]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('youtube') === 'connected') {
+      setYoutubeConnected(true);
+      setMessage('YouTube connected successfully.');
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+    if (params.get('youtube_error')) {
+      setError(params.get('youtube_error'));
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+  }, []);
+
+  async function connectYouTube() {
+    try {
+      const result = await api('/youtube/oauth/start');
+      window.location.assign(result.authorizationUrl);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function searchYouTube(event) {
+    event.preventDefault();
+    setError('');
+    try {
+      setYoutubeResults(await api(`/youtube/search?q=${encodeURIComponent(youtubeQuery)}`));
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function addYouTubeResult(result) {
+    await perform(() => api('/songs', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: result.title,
+        artistName: result.channelTitle,
+        albumName: 'YouTube',
+        youtubeVideoId: result.videoId,
+        duration: result.durationMs,
+      }),
+    }), 'YouTube song added.');
+  }
 
   async function perform(action, successMessage = '') {
     setError('');
@@ -245,12 +298,16 @@ function App() {
 
       <section className="panel player-panel">
         <div className="now-playing">
-          <div className="cover">♫</div>
-          <div className="track-copy">
-            <p className="eyebrow">NOW PLAYING · {playback?.status || 'STOPPED'}</p>
-            <h2>{playback?.songName || 'Nothing playing'}</h2>
-            <p className="muted">{[playback?.artistName, playback?.albumName].filter(Boolean).join(' · ') || 'Choose a song from your queue'}</p>
-          </div>
+          {playback?.youtubeVideoId ? (
+            <iframe
+              className="youtube-player"
+              title="YouTube embedded player"
+              src={`https://www.youtube-nocookie.com/embed/${encodeURIComponent(playback.youtubeVideoId)}?autoplay=${playback.status === 'PLAYING' ? 1 : 0}&enablejsapi=1&origin=${encodeURIComponent(window.location.origin)}&playsinline=1`}
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              allowFullScreen
+            />
+          ) : <div className="cover">♫</div>}
+
         </div>
         <div className="player-controls">
           <button className="secondary" title="Previous" onClick={() => playbackCommand('previous')} disabled={busy}>|◀</button>
@@ -336,6 +393,26 @@ function App() {
         </div>
       </div>
       <footer className="footer"><span>{currentSong ? `Selected: ${currentSong.name}` : 'Music library and playback state are synced with your account.'}</span><button className="link-button" onClick={() => refresh()} disabled={busy}>Refresh</button></footer>
+
+      <section className="panel youtube-panel">
+        <div className="section-heading">
+          <div><p className="eyebrow">YOUTUBE MUSIC</p><h2>{youtubeConnected ? 'Connected' : 'Connect YouTube'}</h2></div>
+          <button className="secondary" onClick={connectYouTube} disabled={busy}>{youtubeConnected ? 'Reconnect' : 'Sign in with Google'}</button>
+        </div>
+        <form className="inline-form" onSubmit={searchYouTube}>
+          <input required placeholder="Search YouTube" value={youtubeQuery} onChange={(event) => setYoutubeQuery(event.target.value)} />
+          <button className="primary" disabled={!youtubeConnected || busy}>Search</button>
+        </form>
+        <div className="youtube-results">
+          {youtubeResults.map((result) => (
+            <div className="youtube-result" key={result.videoId}>
+              {result.thumbnailUrl && <img src={result.thumbnailUrl} alt="" />}
+              <div><strong>{result.title}</strong><span>{result.channelTitle}</span></div>
+              <button className="secondary compact" onClick={() => addYouTubeResult(result)} disabled={busy}>Add</button>
+            </div>
+          ))}
+        </div>
+      </section>
     </main>
   );
 }

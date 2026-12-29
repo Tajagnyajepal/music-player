@@ -23,6 +23,8 @@ public class Song {
     @JoinColumn(name = "album_id")
     private Album album;
 
+    private String youtubeVideoId;
+
     private Long duration;
 
     private String filePath;

@@ -13,4 +13,6 @@ public class SongResponse {
     private String artistName;
     private Long albumId;
     private String albumTitle;
+    private String youtubeVideoId;
+    private Long duration;
 }

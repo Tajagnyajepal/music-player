@@ -1,4 +1,3 @@
-
 package com.music.player.musicPlayer.service;
 
 import com.music.player.musicPlayer.dto.PlaybackRequest;
@@ -95,6 +94,7 @@ public class PlaybackService {
                             ? song.getArtist().getName() : null)
                     .albumName(song.getAlbum() != null
                             ? song.getAlbum().getName() : null)
+                    .youtubeVideoId(song.getYoutubeVideoId())
                     .duration(song.getDuration());
         }
 
